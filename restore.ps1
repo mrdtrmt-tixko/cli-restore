@@ -9,7 +9,8 @@ param([string]$Target = $env:USERPROFILE, [string]$Store = '', [string]$PassFile
 function Invoke-CliRestore {
     param([string]$Target = $env:USERPROFILE, [string]$Store = '', [string]$PassFile = '', [string]$Work = '', [switch]$NoRaw, [switch]$RawWait)
     $ErrorActionPreference = 'Stop'
-    $Repo = 'mrdtrmt-tixko/claude-memory'; $Tag = 'kit'
+    $Repo = 'mrdtrmt-tixko/claude-memory'; $Tag = 'kit'; $gh = ''
+    trap { if ($gh) { $null = cmd /c "`"$gh`" auth logout --hostname github.com 2>&1" }; break }   # a stop after the sign-in never leaves it behind
     $Target = [IO.Path]::GetFullPath($Target).TrimEnd('\'); $online = -not $Store
     if (-not $Work) { $Work = Join-Path $env:TEMP ('cli-restore-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
     if (-not (Test-Path -LiteralPath $Work)) { New-Item -ItemType Directory -Force $Work | Out-Null }
