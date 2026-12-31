@@ -1,55 +1,10 @@
-# restore.ps1 - on a new Windows notebook, any user name, in PowerShell:   irm <address of this file> | iex   It sets up the command
-#        recovery claude
-# and starts it at once: the Claude Code CLI setup comes back from the owner's private GitHub copy, then a Claude sign-in (any account), then claude.
-# This file holds no secret.
+# restore.ps1 - one line on a new Windows notebook, any user name:   irm <address of this file> | iex
+# Puts the Claude Code CLI setup back from the owner's private GitHub copy. This file holds no secret.
 # Order: 1 Claude Code (official installer)   2 GitHub client (official, no admin) + sign-in in the browser with a code
 #        3 the private copy: setup, rules, skills, scripts, memory, then the locked key bundle (passphrase asked once)
-#        4 Claude sign-in when there is none, claude starts in the work folder; the results bundles follow in the background.
-# -Go = what the command passes. Any other parameter alone = the restore without the Claude sign-in and start.
+#        4 work can continue; the results bundles follow in the background.
 # -Store <folder> = an offline copy in place of GitHub (folders repo\ and release\): steps 1 and 2 are left out.
-param([string]$Target = $env:USERPROFILE, [string]$Store = '', [string]$PassFile = '', [string]$Work = '', [switch]$NoRaw, [switch]$RawWait, [switch]$Go)
-
-function Add-BinPath([string]$Bin, [switch]$Save) {   # this window; -Save = the PATH of the user too
-    if (@($env:Path -split ';' | ForEach-Object { $_.TrimEnd('\') }) -notcontains $Bin) { $env:Path = "$Bin;$env:Path" }
-    if (-not $Save) { return }
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true); $path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-    if (@($path -split ';' | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') }) -notcontains $Bin) {
-        $key.SetValue('Path', ($path.TrimEnd(';') + ';%USERPROFILE%\.local\bin').TrimStart(';'), 'ExpandString')
-        [Environment]::SetEnvironmentVariable('CLI_RESTORE_SET', $null, 'User')   # sets nothing: tells Windows that new windows need the new PATH
-    }
-    $key.Close()
-}
-
-function Install-RecoveryCommand([string]$Target) {   # the command reads this file again at every run: always the newest one
-    $ErrorActionPreference = 'Stop'
-    $bin = "$([IO.Path]::GetFullPath($Target).TrimEnd('\'))\.local\bin"; [void][IO.Directory]::CreateDirectory($bin)
-    $line = @(
-        '@echo off'
-        'if /i not "%~1"=="claude" echo Type: recovery claude& exit /b 1'
-        'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm ''https://raw.githubusercontent.com/mrdtrmt-tixko/cli-restore/main/restore.ps1'' -TimeoutSec 60))) -Go"'
-        'exit /b %errorlevel%'
-    )
-    $text = ($line -join "`r`n") + "`r`n"; $cmd = "$bin\recovery.cmd"
-    if (-not (Test-Path -LiteralPath $cmd) -or [IO.File]::ReadAllText($cmd) -cne $text) { [IO.File]::WriteAllText($cmd, $text) }
-    Add-BinPath $bin -Save
-    'The command recovery claude is set up and starts now. Later runs: type it.'
-}
-
-function Start-CliWork([string]$Target) {   # after the restore: sign in when no Claude login is there, then claude in the work folder
-    if ($script:CliRestoreRc -notin 0, 1) { return }
-    $exe = "$Target\.local\bin\claude.exe"
-    if (-not (Test-Path -LiteralPath $exe)) { 'STOP: Claude Code is not installed. Type recovery claude again.'; return }
-    $v = [Environment]::GetEnvironmentVariables('User')   # what the restore has just set; this window is older
-    foreach ($k in $v.Keys) { if ($k -notin 'Path', 'TEMP', 'TMP') { [Environment]::SetEnvironmentVariable($k, $v[$k], 'Process') } }
-    $null = cmd /c "`"$exe`" auth status 2>&1"
-    if ($LASTEXITCODE) {
-        'Sign in to Claude: the browser opens. Any Claude account works.'
-        $p = Start-Process $exe -ArgumentList 'auth login' -NoNewWindow -PassThru; $p.WaitForExit()   # -Wait would also wait for the browser
-    }
-    $say = 'director status'
-    if ($script:CliRestoreRc -and (Test-Path -LiteralPath $script:CliRestoreLog)) { $say ="First read $($script:CliRestoreLog): its lines FAILED, KEPT and TODO are what the recovery left open; finish what you can. Then: director status" }
-    $p = Start-Process $exe -ArgumentList "`"$say`"" -WorkingDirectory "$Target\work" -NoNewWindow -PassThru; $p.WaitForExit()
-}
+param([string]$Target = $env:USERPROFILE, [string]$Store = '', [string]$PassFile = '', [string]$Work = '', [switch]$NoRaw, [switch]$RawWait)
 
 function Invoke-CliRestore {
     param([string]$Target = $env:USERPROFILE, [string]$Store = '', [string]$PassFile = '', [string]$Work = '', [switch]$NoRaw, [switch]$RawWait)
@@ -59,7 +14,6 @@ function Invoke-CliRestore {
     $Target = [IO.Path]::GetFullPath($Target).TrimEnd('\'); $online = -not $Store
     if (-not $Work) { $Work = Join-Path $env:TEMP ('cli-restore-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
     if (-not (Test-Path -LiteralPath $Work)) { New-Item -ItemType Directory -Force $Work | Out-Null }
-    $script:CliRestoreLog = "$Work\restore.log"
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     function Expand-Zip([string]$Zip, [string]$Dest) {   # long paths; no script module needed (a new Windows blocks those)
         $za = [IO.Compression.ZipFile]::OpenRead($Zip)
@@ -80,7 +34,12 @@ function Invoke-CliRestore {
         powershell.exe -NoProfile -ExecutionPolicy Bypass -Command 'irm https://claude.ai/install.ps1 | iex'
     }
     # its folder goes into PATH before the version is asked: the installer does not add it
-    Add-BinPath $bin -Save:$online
+    if (@($env:Path -split ';' | ForEach-Object { $_.TrimEnd('\') }) -notcontains $bin) { $env:Path = "$bin;$env:Path" }
+    if ($online) {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true); $path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+        if (@($path -split ';' | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') }) -notcontains $bin) { $key.SetValue('Path', ($path.TrimEnd(';') + ';%USERPROFILE%\.local\bin').TrimStart(';'), 'ExpandString') }
+        $key.Close()
+    }
     $ver = $null; try { $ver = @(& claude --version)[0] } catch { }
     if ($ver) { "Claude Code: $ver" } else { 'WARN Claude Code is not installed yet (irm https://claude.ai/install.ps1 | iex); the restore goes on' }
 
@@ -102,10 +61,8 @@ function Invoke-CliRestore {
             if ($sg.Status -ne 'Valid' -or $sg.SignerCertificate.Subject -notlike '*O="GitHub, Inc."*') { throw 'GitHub client: its signature is not valid' }
             $null = cmd /c "`"$gh`" auth status --hostname github.com 2>&1"
             if ($LASTEXITCODE) {
-                'Sign in to GitHub: the browser opens; paste the code on that page (Ctrl+V; it is shown here too).'
-                $env:GH_PROMPT_DISABLED = '1'   # no Enter and no question of the client; so the page is opened here
-                Start-Process 'https://github.com/login/device'
-                & $gh auth login --hostname github.com --git-protocol https --web --clipboard --skip-ssh-key
+                'Sign in to GitHub: the browser opens; type the code shown here on that page.'
+                & $gh auth login --hostname github.com --git-protocol https --web --skip-ssh-key
                 if ($LASTEXITCODE) { throw 'the GitHub sign-in was not finished' }
             }
             'Step 3: the private copy'
@@ -127,8 +84,5 @@ function Invoke-CliRestore {
     $script:CliRestoreRc = $LASTEXITCODE
     "RESTORE-RESULT exit $LASTEXITCODE (0 = all in place, 1 = finished with a list or stopped by an error (STOP line above), 2 = nothing done, 3 = passphrase refused, 4 = bundle missing)"
 }
-if (-not $PSBoundParameters.Count) { Install-RecoveryCommand $Target; & "$Target\.local\bin\recovery.cmd" claude; return }
-$null = $PSBoundParameters.Remove('Go')
 Invoke-CliRestore @PSBoundParameters
-if ($Go) { Start-CliWork $Target }
-if ($Go -or $MyInvocation.MyCommand.Path) { exit $script:CliRestoreRc }
+if ($MyInvocation.MyCommand.Path) { exit $script:CliRestoreRc }
