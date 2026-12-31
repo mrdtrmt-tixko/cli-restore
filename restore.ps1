@@ -9,8 +9,18 @@ param([string]$Target = $env:USERPROFILE, [string]$Store = '', [string]$PassFile
 function Invoke-CliRestore {
     param([string]$Target = $env:USERPROFILE, [string]$Store = '', [string]$PassFile = '', [string]$Work = '', [switch]$NoRaw, [switch]$RawWait)
     $ErrorActionPreference = 'Stop'
-    $Repo = 'mrdtrmt-tixko/claude-memory'; $Tag = 'kit'; $gh = ''
-    trap { if ($gh) { $null = cmd /c "`"$gh`" auth logout --hostname github.com 2>&1" }; break }   # a stop after the sign-in never leaves it behind
+    $Repo = 'mrdtrmt-tixko/claude-memory'; $Tag = 'kit'; $gh = ''; $exe = ''   # $gh is set only after the signature check of the client
+    trap {   # a stop after the sign-in never leaves it behind
+        if ($gh) {
+            $null = cmd /c "`"$gh`" auth logout --hostname github.com 2>&1"
+            if ($LASTEXITCODE) {   # GitHub did not take the sign-out: the client kept the sign-in, so it is removed on this PC only
+                $o = cmd /c "`"$gh`" auth logout --hostname github.com --no-revoke 2>&1"
+                if (-not $LASTEXITCODE) { 'GitHub sign-in removed from this PC; GitHub did not confirm the sign-out: remove GitHub CLI on github.com, Settings, Applications' }
+                elseif ("$o" -notmatch 'not logged in') { "WARN the GitHub sign-in is still on this PC: $o" }
+            }
+        } elseif ($exe) { 'The GitHub client did not pass its check and was not started: this run made no GitHub sign-in on this PC' }
+        break
+    }
     $Target = [IO.Path]::GetFullPath($Target).TrimEnd('\'); $online = -not $Store
     if (-not $Work) { $Work = Join-Path $env:TEMP ('cli-restore-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
     if (-not (Test-Path -LiteralPath $Work)) { New-Item -ItemType Directory -Force $Work | Out-Null }
@@ -56,9 +66,10 @@ function Invoke-CliRestore {
             try { $have = 'sha256:' + [BitConverter]::ToString($sha.ComputeHash($fs)).Replace('-', '').ToLower() } finally { $fs.Dispose(); $sha.Dispose() }
             if ($as.digest -and $as.digest -ne $have) { throw 'GitHub client: the download does not match the published SHA256' }
             Expand-Zip "$Work\gh.zip" "$Work\gh"
-            $gh = "$Work\gh\bin\gh.exe"
-            $sg = Get-AuthenticodeSignature -LiteralPath $gh
+            $exe = "$Work\gh\bin\gh.exe"
+            $sg = Get-AuthenticodeSignature -LiteralPath $exe
             if ($sg.Status -ne 'Valid' -or $sg.SignerCertificate.Subject -notlike '*O="GitHub, Inc."*') { throw 'GitHub client: its signature is not valid' }
+            $gh = $exe
             $null = cmd /c "`"$gh`" auth status --hostname github.com 2>&1"
             if ($LASTEXITCODE) {
                 'Sign in to GitHub: the browser opens; type the code shown here on that page.'
