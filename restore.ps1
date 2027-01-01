@@ -72,7 +72,7 @@ function Invoke-CliRestore {
             $gh = $exe
             $null = cmd /c "`"$gh`" auth status --hostname github.com 2>&1"
             if ($LASTEXITCODE) {
-                'Sign in to GitHub: the browser opens; type the code shown here on that page.'
+                'Sign in to GitHub: press Enter, the browser opens; paste the code there with Ctrl+V (it is copied for you) or type it.'
                 & $gh auth login --hostname github.com --git-protocol ssh --web --skip-ssh-key
                 if ($LASTEXITCODE) { throw 'the GitHub sign-in was not finished' }
             }
